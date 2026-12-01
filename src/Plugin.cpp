@@ -24,13 +24,16 @@ static bool bypassNotifications = false;
 static bool fileIsOpening = false;
 static bool startupOrShutdown = true;
 
-static void getScintillaPointers() {
+static bool getScintillaPointers() {
     int currentEdit = 0;
     SendMessage(data.nppData._nppHandle, NPPM_GETCURRENTSCINTILLA, 0, reinterpret_cast<LPARAM>(&currentEdit));
+    if (currentEdit != 0 && currentEdit != 1) return false;
     data.activeScintilla = currentEdit ? data.nppData._scintillaSecondHandle : data.nppData._scintillaMainHandle;
+    if (!IsWindow(data.activeScintilla)) return false;
     data.pointerScintilla = SendMessage(data.activeScintilla, static_cast<UINT>(Scintilla::Message::GetDirectPointer), 0, 0);
     data.sci.SetFnPtr(data.directStatusScintilla, data.pointerScintilla);
     data.sci.SetStatus(Scintilla::Status::Ok);  // C-interface code can ignore an error status, which would cause the C++ interface to raise an exception 
+    return true;
 }
 
 static void cmdWrap(void (ColumnsPlusPlusData::* cmdFunction)()) {
@@ -40,12 +43,13 @@ static void cmdWrap(void (ColumnsPlusPlusData::* cmdFunction)()) {
     bypassNotifications = false;
 }
 
-static LRESULT __stdcall nppSubclassProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
-    if (uMsg == WM_COMMAND && lParam == 0) switch (LOWORD(wParam)) {
+static LRESULT __stdcall nppSubclassProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR) {
+    if (uMsg == WM_NCDESTROY) /* in case NPPN_SHUTDOWN was never received */
+        RemoveWindowSubclass(hWnd, nppSubclassProcedure, uIdSubclass);
+    else if (uMsg == WM_COMMAND && lParam == 0) switch (LOWORD(wParam)) {
     case IDM_EDIT_PASTE:
         bypassNotifications = true;
-        getScintillaPointers();
-        data.beforePaste();
+        if (getScintillaPointers()) data.beforePaste();
         bypassNotifications = false;
         break;
     }
@@ -56,8 +60,7 @@ void __stdcall catchSelectionMouseUp(HWND hwnd, UINT, UINT_PTR uIDEvent, DWORD) 
     if (GetKeyState(VK_LBUTTON) & 0x8000) return;
     KillTimer(hwnd, uIDEvent);
     bypassNotifications = true;
-    getScintillaPointers();
-    data.afterSelectionMouseUp();
+    if (getScintillaPointers()) data.afterSelectionMouseUp();
     bypassNotifications = false;
 }
 
@@ -181,8 +184,7 @@ extern "C" __declspec(dllexport) void beNotified(SCNotification *np) {
 
         case NPPN_BUFFERACTIVATED:
             if (!startupOrShutdown && !fileIsOpening) {
-                getScintillaPointers();
-                data.bufferActivated();
+                if (getScintillaPointers()) data.bufferActivated();
             }
             break;
 
@@ -227,6 +229,9 @@ extern "C" __declspec(dllexport) void beNotified(SCNotification *np) {
             data.searchData.customIndicator = data.searchData.forceUserIndicator || !data.searchData.allocatedIndicator ? data.searchData.userIndicator
                                                                                                                         : data.searchData.allocatedIndicator;
             if (data.searchData.indicator < 21) data.searchData.indicator = data.searchData.customIndicator;
+            HMODULE thisModule;
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, 
+                               reinterpret_cast<LPCWSTR>(data.dllInstance), &thisModule);
             SetWindowSubclass(data.nppData._nppHandle, nppSubclassProcedure, 0, 0);
             {
                 // Delaying the initial bufferActivated call by using PostMessage to trigger it
@@ -238,13 +243,9 @@ extern "C" __declspec(dllexport) void beNotified(SCNotification *np) {
                 wc.lpfnWndProc     = [](HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) -> LRESULT {
                     if (uMsg == WM_USER + 1) {
                         bypassNotifications = true;
-                        getScintillaPointers();
-                        data.bufferActivated();
+                        if (getScintillaPointers()) data.bufferActivated();
                         bypassNotifications = false;
                         DestroyWindow(hWnd);
-                        return 0;
-                    }
-                    if (uMsg == WM_DESTROY) {
                         UnregisterClass(wc.lpszClassName, wc.hInstance);
                         return 0;
                     }
