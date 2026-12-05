@@ -1,5 +1,9 @@
 # Columns++ for Notepad++ -- Releases
 
+## Version 1.3.4 -- December 5th, 2026
+
+* Avoid triggering a secondary exception during recovery when Notepad++ closes due to an exception it cannot isolate. Investigation of [Notepad++ Issue #18267](https://github.com/notepad-plus-plus/notepad-plus-plus/issues/18267#issuecomment-7046131332) uncovered a flaw in Columns++. To the best of my knowledge, it is not yet known for certain whether this can interfere with Notepad++’s attempt to recover and save unsaved data, or whether it is occurs after everything that matters has already either succeeded or failed. In either case, this change avoids the secondary exception and lets Notepad++ complete its shutdown process without interference from Columns++.
+
 ## Version 1.3.3 -- July 18th, 2026
 
 * Avoid a rare but fatal crash during startup.
